@@ -570,8 +570,17 @@ export default function GoldCandlestickChart() {
   useEffect(() => {
     const controller = new AbortController();
     void fetchCandles(controller.signal);
-    return () => controller.abort();
-  }, [fetchCandles, refreshKey]);
+
+    const refreshInterval = error || candlesRef.current.length === 0 ? 3000 : 15000;
+    const timer = setInterval(() => {
+      void fetchCandles(controller.signal);
+    }, refreshInterval);
+
+    return () => {
+      controller.abort();
+      clearInterval(timer);
+    };
+  }, [fetchCandles, refreshKey, error]);
 
   // ---------------------------------------------------------
   // 2. Connect WebSocket for true live tick and candle updates
@@ -639,36 +648,30 @@ export default function GoldCandlestickChart() {
           setUpdatedAt(new Date().toLocaleTimeString());
 
           const currentCandles = candlesRef.current;
-          if (!currentCandles.length) return;
+          if (!currentCandles.length) {
+            setRefreshKey((k) => k + 1);
+            return;
+          }
 
+          const nowSec = Math.floor(Date.now() / 1000);
           const rawTime = Number(message.time ?? message.timestamp);
-          const tickTime = Number.isFinite(rawTime)
+          const tickTime = Number.isFinite(rawTime) && rawTime > 0
             ? Math.floor(rawTime > 1e12 ? rawTime / 1000 : rawTime)
-            : Math.floor(Date.now() / 1000);
+            : nowSec;
 
           const seconds = INTERVAL_SECONDS[intervalRef.current] || 300;
-          const candleTime = (Math.floor(tickTime / seconds) *
+          const effectiveTime = Math.max(tickTime, nowSec);
+          const candleTime = (Math.floor(effectiveTime / seconds) *
             seconds) as UTCTimestamp;
 
           const last = currentCandles[currentCandles.length - 1];
           const lastTime = Number(last.time);
 
-          if (candleTime < lastTime) return;
-
           let updatedBar: Candle;
           let updatedList: Candle[];
 
-          if (candleTime === lastTime) {
-            // Update current active candle
-            updatedBar = {
-              ...last,
-              high: Math.max(last.high, price),
-              low: Math.min(last.low, price),
-              close: price,
-            };
-            updatedList = [...currentCandles.slice(0, -1), updatedBar];
-          } else {
-            // Start a new candle
+          if (candleTime > lastTime) {
+            // Start a new candle for the next interval bucket
             updatedBar = {
               time: candleTime,
               open: price,
@@ -679,6 +682,15 @@ export default function GoldCandlestickChart() {
             updatedList = [...currentCandles, updatedBar].slice(
               -limitRef.current
             );
+          } else {
+            // Update the current active candle using last.time
+            updatedBar = {
+              ...last,
+              high: Math.max(last.high, price),
+              low: Math.min(last.low, price),
+              close: price,
+            };
+            updatedList = [...currentCandles.slice(0, -1), updatedBar];
           }
 
           // Real-time calculation of indicators for the live bar
@@ -711,37 +723,41 @@ export default function GoldCandlestickChart() {
           setCandles(updatedList);
 
           // Direct series updates for zero-lag chart rendering
-          candleSeriesRef.current?.update({
-            time: updatedBar.time,
-            open: updatedBar.open,
-            high: updatedBar.high,
-            low: updatedBar.low,
-            close: updatedBar.close,
-          });
+          try {
+            candleSeriesRef.current?.update({
+              time: updatedBar.time,
+              open: updatedBar.open,
+              high: updatedBar.high,
+              low: updatedBar.low,
+              close: updatedBar.close,
+            });
 
-          if (updatedBar.ema9 != null) {
-            ema9Ref.current?.update({
-              time: updatedBar.time,
-              value: updatedBar.ema9,
-            });
-          }
-          if (updatedBar.ema21 != null) {
-            ema21Ref.current?.update({
-              time: updatedBar.time,
-              value: updatedBar.ema21,
-            });
-          }
-          if (updatedBar.ema50 != null) {
-            ema50Ref.current?.update({
-              time: updatedBar.time,
-              value: updatedBar.ema50,
-            });
-          }
-          if (updatedBar.rsi != null) {
-            rsiSeriesRef.current?.update({
-              time: updatedBar.time,
-              value: updatedBar.rsi,
-            });
+            if (updatedBar.ema9 != null) {
+              ema9Ref.current?.update({
+                time: updatedBar.time,
+                value: updatedBar.ema9,
+              });
+            }
+            if (updatedBar.ema21 != null) {
+              ema21Ref.current?.update({
+                time: updatedBar.time,
+                value: updatedBar.ema21,
+              });
+            }
+            if (updatedBar.ema50 != null) {
+              ema50Ref.current?.update({
+                time: updatedBar.time,
+                value: updatedBar.ema50,
+              });
+            }
+            if (updatedBar.rsi != null) {
+              rsiSeriesRef.current?.update({
+                time: updatedBar.time,
+                value: updatedBar.rsi,
+              });
+            }
+          } catch (seriesErr) {
+            console.warn("Chart series update warning:", seriesErr);
           }
         } catch (err) {
           console.error("Invalid WebSocket message:", err);

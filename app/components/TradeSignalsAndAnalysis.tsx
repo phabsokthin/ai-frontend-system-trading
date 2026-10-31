@@ -220,7 +220,10 @@ export default function TradeSignalsAndAnalysis({
         activeTrade,
         trades: tradeHistory,
         signals: signalsHistory,
-        latestAnalysis,
+        latestAnalysis:
+          latestAnalysis?.timestamp_utc === "2026-10-23T01:33:26.274051+00:00"
+            ? (analysisHistory[0] || null)
+            : latestAnalysis,
         analysisHistory,
         force: true,
       });
@@ -336,14 +339,38 @@ export default function TradeSignalsAndAnalysis({
         });
 
         const seenCandles = new Set<string>();
+        let lastPrice: string | null = null;
+        let lastTrend: string | null = null;
+        let lastSignal: string | null = null;
+
         for (const item of sortedAnalysis) {
+          if (item.timestamp_utc === "2026-10-23T01:33:26.274051+00:00") continue;
+
+          const currentP = item.current_price ?? item.price;
+          const pStr = currentP != null ? Number(currentP).toFixed(2) : "";
+          const trendStr = item.multi_timeframe?.htf_trend || "";
+          const sigStr = item.signal || "";
+          const isEntry = Boolean(item.is_new_entry);
+          const isClose = typeof item.action === "string" && item.action.startsWith("CLOSE");
+
+          // Suppress consecutive identical duplicate snapshots unless it's a new entry or trade close
+          if (!isEntry && !isClose && lastPrice !== null && lastPrice === pStr && lastTrend === trendStr && lastSignal === sigStr) {
+            continue;
+          }
+
           const t = new Date(item.timestamp_utc || item.created_at || 0).getTime();
           let candleKey = String(item._id || "");
-          if (!isNaN(t) && t > 0) {
+          if (item.candle_time) {
+            candleKey = `${item.candle_time}_${item.symbol || "XAU/USD"}`;
+          } else if (!isNaN(t) && t > 0) {
             candleKey = `${Math.floor(t / (5 * 60 * 1000))}_${item.symbol || "XAU/USD"}`;
           }
+
           if (!seenCandles.has(candleKey)) {
             seenCandles.add(candleKey);
+            lastPrice = pStr;
+            lastTrend = trendStr;
+            lastSignal = sigStr;
             dedupedAnalysis.push(item);
           }
         }
@@ -355,15 +382,11 @@ export default function TradeSignalsAndAnalysis({
         activeTrade: activeRes?.active ? (activeRes.position || activeRes.setup) : null,
         trades: historyRes?.trades,
         signals: signalsRes?.signals,
-        latestAnalysis: analysisRes,
-        analysisHistory:
-          analysisHistRes && Array.isArray(analysisHistRes.history) && analysisHistRes.history.length > 0
-            ? analysisHistRes.history
-            : dedupedAnalysis.length > 0
-            ? dedupedAnalysis
-            : analysisRes
-            ? [analysisRes]
-            : [],
+        latestAnalysis:
+          analysisRes?.timestamp_utc === "2026-10-23T01:33:26.274051+00:00"
+            ? (dedupedAnalysis[0] || null)
+            : analysisRes,
+        analysisHistory: dedupedAnalysis.length > 0 ? dedupedAnalysis : analysisRes ? [analysisRes] : [],
       }).then((syncRes) => {
         if (syncRes.success) {
           setFirestoreSyncedTime(new Date().toLocaleTimeString());

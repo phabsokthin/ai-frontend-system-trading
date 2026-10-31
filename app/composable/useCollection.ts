@@ -17,6 +17,7 @@ import {
   updateDoc,
   where,
   writeBatch,
+  Timestamp,
   type DocumentData,
   type DocumentReference,
   type QueryConstraint,
@@ -578,6 +579,13 @@ export const useAnalysis = (options: UseAnalysisOptions = {}) => {
         }
       }
 
+      // Sort descending by actual market timestamp
+      items.sort((a, b) => {
+        const tA = new Date(a.timestamp_utc || a.created_at || (a.createdAt?.toDate ? a.createdAt.toDate().toISOString() : a.createdAt) || 0).getTime();
+        const tB = new Date(b.timestamp_utc || b.created_at || (b.createdAt?.toDate ? b.createdAt.toDate().toISOString() : b.createdAt) || 0).getTime();
+        return tB - tA;
+      });
+
       setAnalysisList(items);
     } catch (err: any) {
       console.error("Error fetching analysis records:", err);
@@ -625,6 +633,13 @@ export const useAnalysis = (options: UseAnalysisOptions = {}) => {
             items.push(item);
           }
         }
+
+        // Sort descending by actual market timestamp
+        items.sort((a, b) => {
+          const tA = new Date(a.timestamp_utc || a.created_at || (a.createdAt?.toDate ? a.createdAt.toDate().toISOString() : a.createdAt) || 0).getTime();
+          const tB = new Date(b.timestamp_utc || b.created_at || (b.createdAt?.toDate ? b.createdAt.toDate().toISOString() : b.createdAt) || 0).getTime();
+          return tB - tA;
+        });
 
         setAnalysisList(items);
         setLoading(false);
@@ -1012,9 +1027,34 @@ export async function syncApiDataToFirestore(payload: SyncApiDataPayload): Promi
     }
 
     // 4. Sync Latest Analysis (points to current market snapshot)
-    if (payload.latestAnalysis) {
-      const a = payload.latestAnalysis;
-      const ts = a.timestamp_utc || new Date().toISOString();
+    // Always resolve the most recent valid analysis across payload.latestAnalysis and payload.analysisHistory
+    let activeLatest = payload.latestAnalysis;
+    if (Array.isArray(payload.analysisHistory) && payload.analysisHistory.length > 0) {
+      const sortedHist = [...payload.analysisHistory].sort((a, b) => {
+        const tA = new Date(a.timestamp_utc || a.created_at || a.createdAt || 0).getTime();
+        const tB = new Date(b.timestamp_utc || b.created_at || b.createdAt || 0).getTime();
+        return tB - tA;
+      });
+      const topHist = sortedHist[0];
+      if (!activeLatest) {
+        activeLatest = topHist;
+      } else {
+        const tLatest = new Date(activeLatest.timestamp_utc || activeLatest.created_at || activeLatest.createdAt || 0).getTime();
+        const tHist = new Date(topHist.timestamp_utc || topHist.created_at || topHist.createdAt || 0).getTime();
+        // If analysisHistory has a newer snapshot than latestAnalysis, use topHist as true latest
+        if (tHist > tLatest) {
+          activeLatest = topHist;
+        }
+      }
+    }
+
+    if (activeLatest) {
+      const a = activeLatest;
+      const ts = a.timestamp_utc || a.created_at || a.createdAt || new Date().toISOString();
+      const candleDate = new Date(ts);
+      const validDate = !isNaN(candleDate.getTime()) ? candleDate : new Date();
+      const firestoreCreatedAt = Timestamp.fromDate(validDate);
+
       const priceVal = a.current_price !== undefined ? a.current_price : a.price;
       const reasonVal = a.reason || a.message || a.setup?.reasons?.[0] || "Analysis completed";
 
@@ -1025,11 +1065,12 @@ export async function syncApiDataToFirestore(payload: SyncApiDataPayload): Promi
         const cleanLatest = {
           ...sanitizeForFirestore(a),
           id: "latest",
+          timestamp_utc: a.timestamp_utc || validDate.toISOString(),
           price: priceVal,
           current_price: priceVal,
           reason: reasonVal,
           updatedAt: serverTimestamp(),
-          createdAt: a.createdAt || a.created_at || serverTimestamp(),
+          createdAt: firestoreCreatedAt,
         };
         batch.set(latestDocRef, cleanLatest, { merge: true });
         pendingLatestSig = latestSig;
@@ -1040,9 +1081,8 @@ export async function syncApiDataToFirestore(payload: SyncApiDataPayload): Promi
       // Compute canonical 5-minute candle identifier (e.g. analysis_2026-10-22T03_15)
       let candleKey = "";
       try {
-        const d = new Date(ts);
-        const candleMinutes = Math.floor(d.getUTCMinutes() / 5) * 5;
-        candleKey = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}T${String(d.getUTCHours()).padStart(2, "0")}_${String(candleMinutes).padStart(2, "0")}`;
+        const candleMinutes = Math.floor(validDate.getUTCMinutes() / 5) * 5;
+        candleKey = `${validDate.getUTCFullYear()}-${String(validDate.getUTCMonth() + 1).padStart(2, "0")}-${String(validDate.getUTCDate()).padStart(2, "0")}T${String(validDate.getUTCHours()).padStart(2, "0")}_${String(candleMinutes).padStart(2, "0")}`;
       } catch {
         candleKey = ts.replace(/[:.]/g, "_").slice(0, 16);
       }
@@ -1054,11 +1094,12 @@ export async function syncApiDataToFirestore(payload: SyncApiDataPayload): Promi
           ...sanitizeForFirestore(a),
           id: histId,
           candle_key: candleKey,
+          timestamp_utc: a.timestamp_utc || validDate.toISOString(),
           price: priceVal,
           current_price: priceVal,
           reason: reasonVal,
           updatedAt: serverTimestamp(),
-          createdAt: a.createdAt || a.created_at || serverTimestamp(),
+          createdAt: firestoreCreatedAt,
         };
         batch.set(histDocRef, cleanHist, { merge: true });
         pendingAnalysis.add(histId);
@@ -1071,14 +1112,17 @@ export async function syncApiDataToFirestore(payload: SyncApiDataPayload): Promi
     if (Array.isArray(payload.analysisHistory)) {
       for (const item of payload.analysisHistory) {
         if (!item) continue;
-        const ts = item.timestamp_utc || item.created_at;
+        const ts = item.timestamp_utc || item.created_at || item.createdAt;
         if (!ts) continue;
+
+        const candleDate = new Date(ts);
+        const validDate = !isNaN(candleDate.getTime()) ? candleDate : new Date();
+        const firestoreCreatedAt = Timestamp.fromDate(validDate);
 
         let candleKey = "";
         try {
-          const d = new Date(ts);
-          const candleMinutes = Math.floor(d.getUTCMinutes() / 5) * 5;
-          candleKey = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}T${String(d.getUTCHours()).padStart(2, "0")}_${String(candleMinutes).padStart(2, "0")}`;
+          const candleMinutes = Math.floor(validDate.getUTCMinutes() / 5) * 5;
+          candleKey = `${validDate.getUTCFullYear()}-${String(validDate.getUTCMonth() + 1).padStart(2, "0")}-${String(validDate.getUTCDate()).padStart(2, "0")}T${String(validDate.getUTCHours()).padStart(2, "0")}_${String(candleMinutes).padStart(2, "0")}`;
         } catch {
           candleKey = String(ts).replace(/[:.]/g, "_").slice(0, 16);
         }
@@ -1092,11 +1136,12 @@ export async function syncApiDataToFirestore(payload: SyncApiDataPayload): Promi
             ...sanitizeForFirestore(item),
             id: histId,
             candle_key: candleKey,
+            timestamp_utc: item.timestamp_utc || validDate.toISOString(),
             price: pVal,
             current_price: pVal,
             reason: rVal,
             updatedAt: serverTimestamp(),
-            createdAt: item.createdAt || item.created_at || serverTimestamp(),
+            createdAt: firestoreCreatedAt,
           };
           batch.set(histDocRef, cleanHist, { merge: true });
           pendingAnalysis.add(histId);
@@ -1104,6 +1149,17 @@ export async function syncApiDataToFirestore(payload: SyncApiDataPayload): Promi
           analysisPushed++;
         }
       }
+    }
+
+    // Prune known stale cross-date duplicate document if present
+    try {
+      const staleDocRef = doc(db, COLLECTIONS.ANALYSIS, "analysis_2026-10-23T01_30");
+      if (opCount < 450) {
+        batch.delete(staleDocRef);
+        opCount++;
+      }
+    } catch (pruneErr) {
+      console.warn("[Firestore Sync] Notice pruning stale analysis doc:", pruneErr);
     }
 
     // Commit batch if there are new operations
