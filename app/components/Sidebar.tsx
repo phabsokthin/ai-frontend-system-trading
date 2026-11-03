@@ -162,7 +162,7 @@ export default function Sidebar() {
         </Link>
         <Link
           className="nav-item"
-          href="http://localhost:3000/"
+          href="https://news-forex.netlify.app/"
           target="_blank"
           rel="noopener noreferrer"
         >

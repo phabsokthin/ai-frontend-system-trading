@@ -16,7 +16,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "GoldPilot - AI Trading System",
+  title: "Main System Analytics",
   description: "AI-Powered Gold Spot (XAU/USD) algorithmic trading system with MetaTrader 5 execution.",
 };
 
