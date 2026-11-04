@@ -1926,25 +1926,6 @@ export default function GoldCandlestickChart() {
           </div>
         )}
 
-        {/* RSI Sub-pane (Collapsible) */}
-        {showRSI && (
-          <div className="w-full border-b border-(--card-border) bg-(--card-bg) relative shrink-0 min-w-0 max-w-full overflow-hidden">
-            <div className="flex items-center justify-between text-[11px] px-3 pt-2 pb-1">
-              <div className="flex items-center gap-2">
-                <span className="font-semibold text-[#a78bfa]">RSI 14</span>
-                <span className="text-(--muted)">Close</span>
-              </div>
-              <div className="flex items-center gap-3 text-[10px]">
-                <span className="text-(--muted)">Overbought 70 · Mid 50 · Oversold 30</span>
-                <span className={`font-mono font-bold text-xs ${rsiColor}`}>
-                  {latest?.rsi != null ? latest.rsi.toFixed(2) : "—"}
-                </span>
-              </div>
-            </div>
-            <div ref={rsiContainerRef} className="w-full h-32.5 min-w-0 max-w-full overflow-hidden" />
-          </div>
-        )}
-
         {/* Main Candlestick Chart Canvas */}
         <div className="relative flex-1 w-full min-w-0 max-w-full min-h-120">
           {/* Confirmed Trade Setup Floating Pill (Top-Left overlay, offset for toolbar) */}
@@ -2074,6 +2055,27 @@ export default function GoldCandlestickChart() {
             <strong className="text-amber-400">{candleCountdown}</strong>
           </div>
         </div>
+
+
+
+        {/* RSI Sub-pane (Collapsible) */}
+        {showRSI && (
+          <div className="w-full border-b border-(--card-border) bg-(--card-bg) relative shrink-0 min-w-0 max-w-full overflow-hidden">
+            <div className="flex items-center justify-between text-[11px] px-3 pt-2 pb-1">
+              <div className="flex items-center gap-2">
+                <span className="font-semibold text-[#a78bfa]">RSI 14</span>
+                <span className="text-(--muted)">Close</span>
+              </div>
+              <div className="flex items-center gap-3 text-[10px]">
+                <span className="text-(--muted)">Overbought 70 · Mid 50 · Oversold 30</span>
+                <span className={`font-mono font-bold text-xs ${rsiColor}`}>
+                  {latest?.rsi != null ? latest.rsi.toFixed(2) : "—"}
+                </span>
+              </div>
+            </div>
+            <div ref={rsiContainerRef} className="w-full h-32.5 min-w-0 max-w-full overflow-hidden" />
+          </div>
+        )}
       </div>
 
       {/* 3. TRADINGVIEW BOTTOM STATUS STRIP */}
