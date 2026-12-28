@@ -19,6 +19,7 @@ import {
   Clock,
   Moon,
   RefreshCw,
+  RotateCcw,
   ShieldAlert,
   Sun,
   Target,
@@ -31,6 +32,11 @@ import {
 import { useTheme } from "../context/ThemeContext";
 import { DrawingManager } from "lightweight-charts-drawing";
 import ChartDrawingLayer from "./ChartDrawingLayer";
+import {
+  computeOrderSlTp,
+  getSlRiskPoints,
+  normalizeSetupRisk,
+} from "../utils/riskLevels";
 
 const API_URL =
   process.env.NEXT_PUBLIC_MARKET_API_URL ??
@@ -415,7 +421,7 @@ export default function GoldCandlestickChart() {
           active.status !== "CLOSED" &&
           (active.entry_price || active.stop_loss || active.sl)
         ) {
-          setActiveSetup({
+          const parsedSetup: ActiveSetup = {
             direction: active.direction,
             entry_price: Number(active.entry_price),
             stop_loss: Number(active.stop_loss || active.sl),
@@ -427,7 +433,8 @@ export default function GoldCandlestickChart() {
             tp3: active.tp3 != null ? Number(active.tp3) : (data.setup?.tp3 != null ? Number(data.setup.tp3) : undefined),
             status: active.status || "OPEN",
             reason: active.reason || active.entry_reason || "",
-          });
+          };
+          setActiveSetup(data.position ? parsedSetup : normalizeSetupRisk(parsedSetup));
         } else {
           setActiveSetup(null);
         }
@@ -1359,13 +1366,14 @@ export default function GoldCandlestickChart() {
 
     // 2. STOP LOSS (SL) Price Line (Dashed Red Line)
     if (finalSl && Number.isFinite(finalSl)) {
+      const slRiskPts = getSlRiskPoints(entry_price, finalSl);
       slLineRef.current = series.createPriceLine({
         price: finalSl,
         color: "#f23645",
         lineWidth: 2,
         lineStyle: 2, // Dashed
         axisLabelVisible: true,
-        title: `🛡️ SL ${finalSl.toFixed(2)}`,
+        title: slRiskPts != null ? `🛡️ SL ${finalSl.toFixed(2)} (${slRiskPts.toFixed(1)} pts)` : `🛡️ SL ${finalSl.toFixed(2)}`,
       });
     }
 
@@ -1445,13 +1453,24 @@ export default function GoldCandlestickChart() {
     }
     const executedPrice = price || latest?.close || 0;
     const parsedLotSize = parseFloat(lotSize) || 0.01;
+    const refSl =
+      activeSetup?.direction?.toUpperCase() === side
+        ? (activeSetup.sl ?? activeSetup.stop_loss)
+        : null;
+    const { sl: orderSl, tp: orderTp, slDistance } = computeOrderSlTp(
+      side,
+      executedPrice,
+      refSl,
+      latest?.atr
+    );
+
     setIsOrdering(true);
     setOrderStatus({
       type: "loading",
-      message: `Executing ${side} ${parsedLotSize} lot(s) @ ${formatPrice(executedPrice)}...`,
+      message: `Executing ${side} ${parsedLotSize} lot(s) @ ${formatPrice(executedPrice)} (SL ${orderSl.toFixed(2)}, ${slDistance.toFixed(1)} pts)...`,
     });
 
-    console.log(`[Order Initiated] ${side} ${parsedLotSize} lot(s) ${symbol} @ ${executedPrice}`);
+    console.log(`[Order Initiated] ${side} ${parsedLotSize} lot(s) ${symbol} @ ${executedPrice} | SL=${orderSl} (${slDistance} pts) | TP=${orderTp}`);
 
     try {
       const res = await fetch(`${BACKEND_BASE_URL}/api/trades/order`, {
@@ -1462,6 +1481,8 @@ export default function GoldCandlestickChart() {
           volume: parsedLotSize,
           symbol: "XAUUSD",
           price: executedPrice,
+          sl: orderSl,
+          tp: orderTp,
           comment: "GoldPilot Web",
         }),
       });
@@ -1814,6 +1835,12 @@ export default function GoldCandlestickChart() {
                 {orderStatus.message}
               </span>
             )}
+            <span
+              className="hidden sm:inline-flex items-center gap-1 rounded bg-[#1e222d] border border-[#2a2e39] px-2 py-1.5 text-[11px] font-mono text-[#93c5fd]"
+              title="Stop Loss risk distance is constrained between 5 and 10 points"
+            >
+              SL Risk: 5–10 pts
+            </span>
             <div className="flex items-center gap-1.5 rounded bg-[#1e222d] border border-[#2a2e39] px-2.5 py-1.5">
               <label htmlFor="lotSize" className="text-xs font-semibold text-[#787b86]">
                 Lot:
@@ -1960,6 +1987,11 @@ export default function GoldCandlestickChart() {
                 <span className="font-mono font-bold text-[#f23645]">
                   {activeSetup.sl ? activeSetup.sl.toFixed(2) : "—"}
                 </span>
+                {getSlRiskPoints(activeSetup.entry_price, activeSetup.sl ?? activeSetup.stop_loss) != null && (
+                  <span className="font-mono text-[10px] text-[#fca5a5]">
+                    ({getSlRiskPoints(activeSetup.entry_price, activeSetup.sl ?? activeSetup.stop_loss)?.toFixed(1)} pts)
+                  </span>
+                )}
               </div>
 
               {/* Take Profit (TP1, TP2, TP3) Tags with Trophy Icons */}
@@ -2025,6 +2057,26 @@ export default function GoldCandlestickChart() {
                 title="Toggle Entry, SL, and TP horizontal lines on the candlestick chart"
               >
                 {showSetupLines ? "Hide lines" : "Show lines"}
+              </button>
+
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    const res = await fetch(`${BACKEND_BASE_URL}/api/trades/reset`, { method: "POST" });
+                    if (res.ok) {
+                      setActiveSetup(null);
+                      fetchActiveSetup();
+                    }
+                  } catch {
+                    // ignore
+                  }
+                }}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded bg-[#f23645]/10 hover:bg-[#f23645]/25 border border-[#f23645]/30 text-[10px] font-semibold text-[#fca5a5] hover:text-white cursor-pointer transition-colors"
+                title="Reset active setup to flat so a fresh 4H/1H + 5m/15m setup can generate"
+              >
+                <RotateCcw className="w-3 h-3" />
+                Reset Setup
               </button>
             </div>
           )}

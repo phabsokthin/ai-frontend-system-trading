@@ -9,6 +9,7 @@ import {
   Award,
   BarChart3,
   Bell,
+  Bitcoin,
   CalendarDays,
   CheckCircle2,
   Clock,
@@ -29,6 +30,7 @@ import {
 import GoogleTranslate from "../components/GoogleTranslate";
 import { formatCambodiaTime } from "../utils/dateFormat";
 import { syncApiDataToFirestore } from "../composable/useCollection";
+import { getSlRiskPoints } from "../utils/riskLevels";
 
 const BACKEND_BASE_URL =
   process.env.NEXT_PUBLIC_BACKEND_URL ??
@@ -37,6 +39,7 @@ const BACKEND_BASE_URL =
 
 type TradeItem = {
   id: string;
+  symbol?: string;
   side: "BUY" | "SELL";
   entry: string;
   exit: string;
@@ -134,6 +137,9 @@ export default function Dashboard() {
   const [lastUpdated, setLastUpdated] = useState<string>("");
   const [currentDateStr, setCurrentDateStr] = useState<string>("");
   const [isWeekend, setIsWeekend] = useState<boolean>(false);
+  const [tradeSymbolFilter, setTradeSymbolFilter] = useState<"ALL" | "XAU/USD" | "BTC/USD">("ALL");
+  const [activeAssetTab, setActiveAssetTab] = useState<"gold" | "btc">("gold");
+  const [btcLive, setBtcLive] = useState<{ price?: number; signal?: string; trend?: string; rsi?: number; aiSummary?: string; aiConfidence?: number; updatedAt?: string } | null>(null);
 
   useEffect(() => {
     setCurrentDateStr(
@@ -207,10 +213,48 @@ export default function Dashboard() {
     return () => clearInterval(interval);
   }, [fetchReport]);
 
+  useEffect(() => {
+    const fetchBtcSnapshot = async () => {
+      try {
+        const [priceRes, histRes] = await Promise.all([
+          fetch(`${BACKEND_BASE_URL}/api/live-price?symbol=BTC/USD`),
+          fetch(`${BACKEND_BASE_URL}/api/analysis/history?limit=15`),
+        ]);
+        let next: { price?: number; signal?: string; trend?: string; rsi?: number; aiSummary?: string; aiConfidence?: number; updatedAt?: string } = {};
+        if (priceRes.ok) {
+          const d = await priceRes.json();
+          next.price = d.price;
+        }
+        if (histRes.ok) {
+          const h = await histRes.json();
+          const btcRow = (h.history || []).find((row: any) =>
+            String(row.symbol || "").toUpperCase().includes("BTC")
+          );
+          if (btcRow) {
+            next.signal = btcRow.signal;
+            next.trend = btcRow.multi_timeframe?.htf_trend;
+            next.rsi = btcRow.multi_timeframe?.htf_rsi;
+            next.aiSummary = btcRow.ai_analysis?.commentary?.summary || btcRow.ai_analysis?.reasoning || btcRow.reason;
+            next.aiConfidence = btcRow.signal_validation?.confidence_score ?? btcRow.ai_analysis?.ai_confidence;
+            next.updatedAt = btcRow.timestamp_utc;
+          }
+        }
+        setBtcLive((prev) => ({ ...prev, ...next }));
+      } catch {}
+    };
+    fetchBtcSnapshot();
+    const timer = setInterval(fetchBtcSnapshot, 10000);
+    return () => clearInterval(timer);
+  }, []);
+
   const metrics = report?.metrics;
   const activeTrade = report?.active_trade;
   const market = report?.market_snapshot;
   const recentTrades = report?.recent_trades ?? [];
+  const normalizeDashSym = (s?: string) => (String(s || "XAU/USD").toUpperCase().includes("BTC") ? "BTC/USD" : "XAU/USD");
+  const filteredRecentTrades = recentTrades.filter(
+    (t) => tradeSymbolFilter === "ALL" || normalizeDashSym(t.symbol) === tradeSymbolFilter
+  );
   const upcomingNews = report?.upcoming_news ?? [];
 
   const totalPnlUsd = metrics?.total_pnl_usd ?? 0;
@@ -260,7 +304,130 @@ export default function Dashboard() {
         </div>
       </header>
 
-      {/* Weekend Market Closed Banner */}
+      {/* ASSET TABS: GOLD (XAU/USD) vs BTC/USD */}
+      <div className="inline-flex items-center p-1 rounded-xl bg-(--panel) border border-(--card-border) gap-1">
+        <button
+          type="button"
+          onClick={() => {
+            setActiveAssetTab("gold");
+            setTradeSymbolFilter("XAU/USD");
+          }}
+          className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+            activeAssetTab === "gold"
+              ? "bg-amber-500/20 text-amber-300 border border-amber-500/40"
+              : "text-(--muted) hover:text-white border border-transparent"
+          }`}
+        >
+          <BarChart3 size={14} />
+          <span>Gold (XAU/USD)</span>
+          {isWeekend && (
+            <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300">
+              CLOSED
+            </span>
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setActiveAssetTab("btc");
+            setTradeSymbolFilter("BTC/USD");
+          }}
+          className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+            activeAssetTab === "btc"
+              ? "bg-orange-500/20 text-orange-300 border border-orange-500/40"
+              : "text-(--muted) hover:text-white border border-transparent"
+          }`}
+        >
+          <Bitcoin size={14} />
+          <span>BTC/USD</span>
+          <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400">
+            24/7
+          </span>
+        </button>
+      </div>
+
+      {/* BTC/USD TAB VIEW */}
+      {activeAssetTab === "btc" && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+            <div className="stat-card border border-orange-500/30">
+              <div className="stat-top">
+                <span>BTC/USD Live Price</span>
+                <div className="stat-icon text-orange-400 bg-orange-950/40">
+                  <Bitcoin size={18} />
+                </div>
+              </div>
+              <div className="stat-value font-mono text-white">
+                ${btcLive?.price ? btcLive.price.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "—"}
+              </div>
+              <div className="text-[11px] text-emerald-400">Binance Live · 24/7</div>
+            </div>
+
+            <div className="stat-card">
+              <div className="stat-top">
+                <span>BTC AI Signal</span>
+                <div className="stat-icon text-violet-400 bg-violet-950/40">
+                  <Zap size={18} />
+                </div>
+              </div>
+              <div className={`stat-value font-mono ${btcLive?.signal === "BUY" ? "text-emerald-400" : btcLive?.signal === "SELL" ? "text-rose-400" : "text-amber-300"}`}>
+                {btcLive?.signal || "WAIT"}
+              </div>
+              <div className="text-[11px] text-(--muted)">Confidence: {btcLive?.aiConfidence ?? "—"}%</div>
+            </div>
+
+            <div className="stat-card">
+              <div className="stat-top">
+                <span>HTF Trend (1H)</span>
+                <div className="stat-icon text-sky-400 bg-sky-950/40">
+                  <TrendingUp size={18} />
+                </div>
+              </div>
+              <div className={`stat-value font-mono ${btcLive?.trend === "BULLISH" ? "text-emerald-400" : btcLive?.trend === "BEARISH" ? "text-rose-400" : "text-amber-300"}`}>
+                {btcLive?.trend || "NEUTRAL"}
+              </div>
+              <div className="text-[11px] text-(--muted)">RSI: {btcLive?.rsi != null ? btcLive.rsi.toFixed(1) : "—"}</div>
+            </div>
+
+            <div className="stat-card">
+              <div className="stat-top">
+                <span>Quick Actions</span>
+                <div className="stat-icon text-orange-400 bg-orange-950/40">
+                  <Activity size={18} />
+                </div>
+              </div>
+              <div className="flex flex-col gap-2 mt-2">
+                <Link href="/btcusd" className="px-3 py-1.5 rounded-lg text-xs font-bold bg-orange-500/20 text-orange-300 border border-orange-500/40 hover:bg-orange-500/30 flex items-center justify-between">
+                  <span>Open BTC Chart</span>
+                  <ArrowUpRight size={13} />
+                </Link>
+                <Link href="/btc-news" className="px-3 py-1.5 rounded-lg text-xs font-bold bg-(--pill-bg) text-white border border-(--card-border) hover:bg-(--panel-hover) flex items-center justify-between">
+                  <span>Open BTC News</span>
+                  <Newspaper size={13} />
+                </Link>
+              </div>
+            </div>
+          </div>
+
+          <div className="p-4 rounded-xl border border-violet-500/30 bg-(--panel) space-y-1.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-violet-300">Latest BTC/USD AI Analysis (qwen3.5:4b)</span>
+              <span className="text-[10px] font-mono text-(--muted)">
+                {btcLive?.updatedAt ? new Date(btcLive.updatedAt).toLocaleString() : "Auto every 5m"}
+              </span>
+            </div>
+            <p className="text-xs text-(--card-text) leading-relaxed">
+              {btcLive?.aiSummary || "Waiting for the next 5-minute BTC/USD analysis snapshot from MongoDB."}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* GOLD TAB ONLY: Weekend banner, Gold KPIs, Gold Performance Report, Gold Live Status & Setup */}
+      {activeAssetTab === "gold" && (
+        <>
+      {/* GOLD TAB: Weekend Market Closed Banner */}
       {(report?.market_status?.is_market_closed || isWeekend) && (
         <div className="p-4 rounded-xl border border-amber-500/40 bg-amber-950/20 text-amber-200 text-xs flex flex-wrap items-center justify-between gap-3 shadow-lg">
           <div className="flex items-center gap-2.5">
@@ -435,6 +602,72 @@ export default function Dashboard() {
         </div>
       </div>
 
+      {/* 4. ASSET DISTRIBUTION: GOLD (XAU/USD) vs BITCOIN (BTC/USD) */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="p-4 rounded-xl border border-amber-500/30 bg-(--panel) flex items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <span className="px-2 py-0.5 rounded text-[10px] font-bold font-mono bg-amber-500/15 text-amber-300 border border-amber-500/40">
+                XAU/USD
+              </span>
+              <span className="text-xs font-bold text-white">Gold Spot</span>
+              {isWeekend && (
+                <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 font-bold">
+                  CLOSED
+                </span>
+              )}
+            </div>
+            <div className="text-xl font-black font-mono text-white">
+              ${market?.price ? market.price.toFixed(2) : "—"}
+            </div>
+            <div className="text-[11px] text-(--muted)">
+              Trend: <strong className="text-white">{market?.macro_trend || "NEUTRAL"}</strong> · Signal:{" "}
+              <strong className="text-amber-300">{market?.signal || "WAIT"}</strong>
+            </div>
+          </div>
+          <Link
+            href="/chart"
+            className="px-3 py-1.5 rounded-lg text-xs font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30 hover:bg-amber-500/25 flex items-center gap-1"
+          >
+            Gold Chart <ArrowUpRight size={13} />
+          </Link>
+        </div>
+
+        <div className="p-4 rounded-xl border border-orange-500/30 bg-(--panel) flex items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <span className="px-2 py-0.5 rounded text-[10px] font-bold font-mono bg-orange-500/15 text-orange-300 border border-orange-500/40 flex items-center gap-1">
+                <Bitcoin size={11} /> BTC/USD
+              </span>
+              <span className="text-xs font-bold text-white">Bitcoin</span>
+              <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-bold">
+                24/7 LIVE
+              </span>
+            </div>
+            <div className="text-xl font-black font-mono text-white">
+              ${btcLive?.price ? btcLive.price.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "—"}
+            </div>
+            <div className="text-[11px] text-(--muted)">
+              Feed: <strong className="text-white">Binance Live</strong> · AI: <strong className="text-orange-300">qwen3.5:4b</strong>
+            </div>
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <Link
+              href="/btcusd"
+              className="px-3 py-1.5 rounded-lg text-xs font-bold bg-orange-500/15 text-orange-300 border border-orange-500/30 hover:bg-orange-500/25 flex items-center gap-1 justify-center"
+            >
+              BTC Chart <ArrowUpRight size={13} />
+            </Link>
+            <Link
+              href="/btc-news"
+              className="px-3 py-1 rounded-lg text-[11px] font-bold bg-(--pill-bg) text-(--muted) border border-(--card-border) hover:text-white flex items-center gap-1 justify-center"
+            >
+              BTC News <Newspaper size={11} />
+            </Link>
+          </div>
+        </div>
+      </div>
+
       {/* 4. CONTENT GRID: MARKET OVERVIEW & SIGNAL CONFLUENCE */}
       <div className="content-grid">
         {/* Left Panel: Gold Spot XAU/USD Overview Banner */}
@@ -545,6 +778,11 @@ export default function Dashboard() {
                   <span>STOP LOSS (SL)</span>
                   <strong className="font-mono text-red-400 text-base">
                     {(activeTrade.sl ?? activeTrade.stop_loss)?.toFixed(2) || "—"}
+                    {getSlRiskPoints(activeTrade.entry_price, activeTrade.sl ?? activeTrade.stop_loss) != null && (
+                      <span className="ml-1.5 text-[11px] font-normal text-red-300/80">
+                        ({getSlRiskPoints(activeTrade.entry_price, activeTrade.sl ?? activeTrade.stop_loss)?.toFixed(1)} pts)
+                      </span>
+                    )}
                   </strong>
                 </div>
               </div>
@@ -590,19 +828,43 @@ export default function Dashboard() {
           )}
         </div>
       </div>
+        </>
+      )}
 
       {/* 5. BOTTOM GRID: RECENT REPORT TRADES & ECONOMIC CALENDAR */}
       <div className="bottom-grid">
         {/* Recent Trades Table (Live from Report) */}
         <div className="panel">
-          <div className="section-title">
+          <div className="section-title flex-wrap gap-2">
             <div className="section-heading">
               <Wallet size={18} />
               <h2>Recent Closed Trades (Report)</h2>
             </div>
-            <Link href="/history" className="section-action hover:underline text-[#65b7ff]">
-              View All History
-            </Link>
+            <div className="flex items-center gap-2">
+              <div className="inline-flex items-center p-0.5 rounded-lg bg-(--pill-bg) border border-(--card-border) text-[10px] font-bold">
+                {(["ALL", "XAU/USD", "BTC/USD"] as const).map((sym) => (
+                  <button
+                    key={sym}
+                    type="button"
+                    onClick={() => setTradeSymbolFilter(sym)}
+                    className={`px-2 py-0.5 rounded cursor-pointer transition-all ${
+                      tradeSymbolFilter === sym
+                        ? sym === "BTC/USD"
+                          ? "bg-orange-500/25 text-orange-300"
+                          : sym === "XAU/USD"
+                            ? "bg-amber-500/25 text-amber-300"
+                            : "bg-[#2962ff] text-white"
+                        : "text-(--muted) hover:text-white"
+                    }`}
+                  >
+                    {sym === "ALL" ? "All" : sym === "XAU/USD" ? "Gold" : "BTC"}
+                  </button>
+                ))}
+              </div>
+              <Link href="/history" className="section-action hover:underline text-[#65b7ff]">
+                View All History
+              </Link>
+            </div>
           </div>
 
           <div className="table-wrap overflow-x-auto">
@@ -610,6 +872,7 @@ export default function Dashboard() {
               <thead>
                 <tr className="border-b border-[#2a2e39] text-[#7586a0]">
                   <th className="py-2.5 px-3">Ticket</th>
+                  <th className="py-2.5 px-3">Symbol</th>
                   <th className="py-2.5 px-3">Side</th>
                   <th className="py-2.5 px-3">Entry</th>
                   <th className="py-2.5 px-3">Exit</th>
@@ -618,11 +881,24 @@ export default function Dashboard() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#2a2e39]">
-                {recentTrades.length > 0 ? (
-                  recentTrades.map((t) => (
+                {filteredRecentTrades.length > 0 ? (
+                  filteredRecentTrades.map((t) => {
+                    const sym = normalizeDashSym(t.symbol);
+                    return (
                     <tr key={t.id} className="hover:bg-[#1e222d]/50 transition-colors">
                       <td className="py-2.5 px-3 font-mono font-medium text-white whitespace-nowrap">
                         {t.id}
+                      </td>
+                      <td className="py-2.5 px-3">
+                        <span
+                          className={`inline-block px-1.5 py-0.5 rounded text-[10px] font-bold font-mono border ${
+                            sym === "BTC/USD"
+                              ? "bg-orange-500/15 text-orange-300 border-orange-500/40"
+                              : "bg-amber-500/15 text-amber-300 border-amber-500/40"
+                          }`}
+                        >
+                          {sym}
+                        </span>
                       </td>
                       <td className="py-2.5 px-3">
                         <span
@@ -648,11 +924,12 @@ export default function Dashboard() {
                         </span>
                       </td>
                     </tr>
-                  ))
+                    );
+                  })
                 ) : (
                   <tr>
-                    <td colSpan={6} className="py-4 text-center text-xs text-(--muted)">
-                      No closed trades in report ledger yet.
+                    <td colSpan={7} className="py-4 text-center text-xs text-(--muted)">
+                      No closed trades in report ledger for {tradeSymbolFilter}.
                     </td>
                   </tr>
                 )}

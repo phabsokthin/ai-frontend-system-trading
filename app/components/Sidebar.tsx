@@ -6,8 +6,11 @@ import { usePathname } from "next/navigation";
 import {
   Activity,
   BarChart3,
+  Bitcoin,
+  CalendarDays,
   ChevronDown,
   Database,
+  GlobeCode,
   History,
   LayoutDashboard,
   Menu,
@@ -44,6 +47,9 @@ export default function Sidebar() {
   const isDashboard = pathname === "/" || pathname === "/dashboard";
   const isAnalysis = pathname === "/chart";
   const isHistory = pathname === "/history";
+  const isPnlSystem = pathname === "/pnlsystem";
+  const isBtcUsd = pathname === "/btcusd";
+  const isBtcNews = pathname === "/btc-news";
   const isExness = pathname === "/exness-login";
 
   // Check viewport width for responsive mobile vs desktop
@@ -299,8 +305,8 @@ export default function Sidebar() {
                 href="/chart"
                 onClick={handleNavClick}
               >
-                <Activity size={18} />
-                <span>AI Analysis</span>
+                <GlobeCode size={18} />
+                <span>XAUUSD</span>
               </Link>
               <Link
                 className={`nav-item ${isHistory ? "active" : ""}`}
@@ -309,6 +315,30 @@ export default function Sidebar() {
               >
                 <History size={18} />
                 <span>History</span>
+              </Link>
+              <Link
+                className={`nav-item ${isPnlSystem ? "active" : ""}`}
+                href="/pnlsystem"
+                onClick={handleNavClick}
+              >
+                <CalendarDays size={18} />
+                <span>PnL System</span>
+              </Link>
+              <Link
+                className={`nav-item ${isBtcUsd ? "active" : ""}`}
+                href="/btcusd"
+                onClick={handleNavClick}
+              >
+                <Bitcoin size={18} />
+                <span>BTC/USD</span>
+              </Link>
+              <Link
+                className={`nav-item ${isBtcNews ? "active" : ""}`}
+                href="/btc-news"
+                onClick={handleNavClick}
+              >
+                <Newspaper size={18} />
+                <span>BTC News</span>
               </Link>
               <Link
                 className="nav-item"
@@ -387,13 +417,13 @@ export default function Sidebar() {
                 )}
               </div>
 
-              <div className="connection-card">
+              {/* <div className="connection-card">
                 <span className="online-dot" />
                 <div>
                   <strong>System Online</strong>
                   <p>MetaTrader 5 Bridge</p>
                 </div>
-              </div>
+              </div> */}
 
               {/* Language Translator (KH / ENG) */}
               <GoogleTranslate variant="sidebar" />
@@ -485,6 +515,39 @@ export default function Sidebar() {
                 }`}
               >
                 <History size={20} />
+              </Link>
+              <Link
+                href="/pnlsystem"
+                title="PnL System"
+                className={`p-3 rounded-xl flex items-center justify-center transition-all ${
+                  isPnlSystem
+                    ? "bg-(--panel-hover) text-(--blue) shadow-sm border border-(--blue)/30"
+                    : "text-(--muted) hover:text-(--text) hover:bg-(--panel-hover) border border-transparent"
+                }`}
+              >
+                <CalendarDays size={20} />
+              </Link>
+              <Link
+                href="/btcusd"
+                title="BTC/USD"
+                className={`p-3 rounded-xl flex items-center justify-center transition-all ${
+                  isBtcUsd
+                    ? "bg-(--panel-hover) text-(--blue) shadow-sm border border-(--blue)/30"
+                    : "text-(--muted) hover:text-(--text) hover:bg-(--panel-hover) border border-transparent"
+                }`}
+              >
+                <Bitcoin size={20} />
+              </Link>
+              <Link
+                href="/btc-news"
+                title="BTC News"
+                className={`p-3 rounded-xl flex items-center justify-center transition-all ${
+                  isBtcNews
+                    ? "bg-(--panel-hover) text-(--blue) shadow-sm border border-(--blue)/30"
+                    : "text-(--muted) hover:text-(--text) hover:bg-(--panel-hover) border border-transparent"
+                }`}
+              >
+                <Newspaper size={20} />
               </Link>
               <Link
                 href="https://news-forex.netlify.app/"
