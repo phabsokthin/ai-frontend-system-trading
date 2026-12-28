@@ -36,13 +36,13 @@ export default function Footer() {
                     <div className="flex items-center gap-2">
                         <Cpu size={14} className="text-[#c084fc]" />
                         <span className="font-semibold text-[#a7b5c8]">Engine:</span>
-                        <span className="text-[#c084fc] font-mono">EMA9/21/50 + RSI Confluence</span>
+                        <span className="text-[#c084fc] font-mono">4H/1H Macro + 5m/15m Confluence</span>
                     </div>
                 </div>
 
                 <div className="flex items-center gap-2 text-[11px] text-[#8fa1b8]">
                     <ShieldCheck size={15} className="text-[#32d6a0]" />
-                    <span>Execution Risk Guard: <strong>Enabled (1.5% Max Risk)</strong></span>
+                    <span>Execution Risk Guard: <strong>Enabled (5–10 Risk SL)</strong></span>
                 </div>
             </div>
 
@@ -50,7 +50,7 @@ export default function Footer() {
             <div className="footer">
                 <div className="flex flex-col sm:flex-row sm:items-center gap-3">
                     <span className="font-semibold text-[#a7b5c8]">
-                        <p>&copy; {year} AI Trading System (Version 1.0.0)</p>
+                        <p>&copy; {year} AI Trading System (Version 1.1.0)</p>
                     </span>
              
                    
